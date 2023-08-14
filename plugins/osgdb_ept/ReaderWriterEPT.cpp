@@ -11,8 +11,56 @@
 #include <fstream>
 #include <sstream>
 
-extern osg::Node* readNodeFromUnityPoint(const std::string& file, float invR = 1.0f);
-extern osg::Node* readNodeFromLaz(const std::string& file, float invR = 1.0 / 255.0f);
+#include "ReaderWriterEPT_Setting.h"
+
+extern bool g_isAddOffset;
+osg::LOD::RangeMode g_RangeMode = osg::LOD::PIXEL_SIZE_ON_SCREEN; //pagedlod范围模式
+double g_MinimumExpiryTime = 0.0; //pagedlod过期时间
+std::map<int, float> g_levelToLodRangeMin = { {0, 5.0f},
+                                              {1, 114.87f},
+                                              {2, 124.573f},
+                                              {3, 131.951f},
+                                              {4, 137.973f},
+                                              {5, 143.097f},
+                                              {6, 147.577f},
+                                              {7, 151.572f},
+                                              {8, 155.185f},
+                                              {9, 158.489f},
+                                              {10, 161.539f},
+                                              {11, 164.375f},
+                                              {12, 167.028f},
+                                              {13, 169.522f},
+                                              {14, 171.877f} };
+
+std::map<int, float> g_levelToLodRangeMax = { {0, 250.0f},
+                                              {1, 217.638f},
+                                              {2, 200.685f},
+                                              {3, 189.465f},
+                                              {4, 181.195f},
+                                              {5, 174.707f},
+                                              {6, 169.403f},
+                                              {7, 164.938f},
+                                              {8, 161.099f},
+                                              {9, 157.739f},
+                                              {10, 154.761f},
+                                              {11, 152.091f},
+                                              {12, 149.676f},
+                                              {13, 147.474f},
+                                              {14, 145.453f} };
+
+namespace UFReadEpt
+{
+    void initUFReadEpt_step2(const double& MinimumExpiryTime,
+                             const PagedLodRangeMode& RangeMode,
+                             const std::map<int, float>& levelToLodRangeMin,
+                             const std::map<int, float>& levelToLodRangeMax)
+    {
+        g_RangeMode = RangeMode == DISTANCE_FROM_EYE_POINT ? osg::LOD::DISTANCE_FROM_EYE_POINT : osg::LOD::PIXEL_SIZE_ON_SCREEN;
+        g_MinimumExpiryTime = MinimumExpiryTime;
+        g_levelToLodRangeMin = levelToLodRangeMin;
+        g_levelToLodRangeMax = levelToLodRangeMax;
+    }
+}
 
 static std::vector<std::string> split(const std::string& src, const char* seperator, bool ignoreEmpty)
 {
@@ -43,11 +91,11 @@ public:
     EptBuilder(const std::string& dir, const std::string& ext, osgDB::Options* op = NULL)
         : _dataFilePath(dir), _dataFileExtIncludingDot(ext)
     {
-        for (int i = 0; i < 15; ++i)
+        /*for (int i = 0; i < 15; ++i)
         {
             _levelToLodRangeMin[i] = 200.0f * powf((float)(i + 1), 0.2f);
             _levelToLodRangeMax[i] = 1000.0f / powf((float)(i + 1), 0.2f);
-        }
+        }*/
         loadDataFromOptions(op);
     }
 
@@ -94,12 +142,12 @@ public:
         plod->setName(hierarchyName);
         plod->setCenter(bb.center());
         plod->setRadius(bb.radius());
-        plod->setRangeMode(osg::LOD::PIXEL_SIZE_ON_SCREEN);
+        plod->setRangeMode(g_RangeMode);
 
         osg::Node* child = (_dataFileExtIncludingDot.find("unitypoint") != std::string::npos)
             ? readNodeFromUnityPoint(_dataFilePath + hierarchyName + _dataFileExtIncludingDot)
             : readNodeFromLaz(_dataFilePath + hierarchyName + _dataFileExtIncludingDot);
-        plod->addChild(child, _levelToLodRangeMin[level], FLT_MAX);
+        plod->addChild(child, g_levelToLodRangeMin[level], FLT_MAX);
 
         int index = plod->getNumChildren();
         for (int z = 0; z <= 1; ++z)
@@ -111,7 +159,12 @@ public:
                     if (_options.valid() && _options->getPluginStringData(ss.str()).empty()) continue;
 
                     plod->setFileName(index, _dataFilePath + ss.str() + _dataFileExtIncludingDot + ".eptile");
-                    plod->setRange(index, _levelToLodRangeMax[level], FLT_MAX);
+                    plod->setRange(index, g_levelToLodRangeMax[level], FLT_MAX);
+
+                    //设置过期时间
+                    if(g_MinimumExpiryTime != 0)
+                        plod->setMinimumExpiryTime(index, g_MinimumExpiryTime);
+
                     index++;
                 }
         plod->setDatabaseOptions(_options.get());
@@ -124,12 +177,53 @@ protected:
         picojson::array& bounds = jsonMap["bounds"].get<picojson::array>();
         if (bounds.size() == 6)
         {
-            _minTotalBound[0] = bounds[0].get<double>();
-            _minTotalBound[1] = bounds[1].get<double>();
-            _minTotalBound[2] = bounds[2].get<double>();
-            _maxTotalBound[0] = bounds[3].get<double>();
-            _maxTotalBound[1] = bounds[4].get<double>();
-            _maxTotalBound[2] = bounds[5].get<double>();
+            double offsetX = 0.0, offsetY = 0.0, offsetZ = 0.0;
+
+            if(!g_isAddOffset)
+            {
+                bool isgetOffsetX = false, isgetOffsetY = false, isgetOffsetZ = false;
+                picojson::array& schema = jsonMap["schema"].get<picojson::array>();
+                int scszie = schema.size();
+                if (scszie >= 3)
+                {
+                    for (int i = 0; i < scszie; i++)
+                    {
+                        picojson::object obj = schema.at(i).get<picojson::object>();
+                        std::string name = obj["name"].get<std::string>();
+                        double offset = 0.0;
+                        if (obj.count("offset")) // 如果"offset"存在
+                            offset = obj["offset"].get<double>();
+                        else
+                            offset = 0.0;
+                        if (name == "X")
+                        {
+                            offsetX = offset;
+                            isgetOffsetX = true;
+                        }
+                        else if (name == "Y")
+                        {
+                            offsetY = offset;
+                            isgetOffsetY = true;
+                        }
+                        else if (name == "Z")
+                        {
+                            offsetZ = offset;
+                            isgetOffsetZ = true;
+                        }
+
+                        if (isgetOffsetX && isgetOffsetY && isgetOffsetZ)
+                            break;
+                    }
+                }
+            }
+
+
+            _minTotalBound[0] = bounds[0].get<double>() - offsetX;
+            _minTotalBound[1] = bounds[1].get<double>() - offsetY;
+            _minTotalBound[2] = bounds[2].get<double>() - offsetZ;
+            _maxTotalBound[0] = bounds[3].get<double>() - offsetX;
+            _maxTotalBound[1] = bounds[4].get<double>() - offsetY;
+            _maxTotalBound[2] = bounds[5].get<double>() - offsetZ;
         }
     }
 
@@ -179,7 +273,7 @@ protected:
     osg::ref_ptr<osgDB::Options> _options;
     osg::Vec3d _minTotalBound, _maxTotalBound;
     std::string _dataFilePath, _dataFileExtIncludingDot;
-    std::map<int, float> _levelToLodRangeMin, _levelToLodRangeMax;
+    //std::map<int, float> _levelToLodRangeMin, _levelToLodRangeMax;
 };
 
 class ReaderWriterEPT : public osgDB::ReaderWriter
