@@ -8,7 +8,7 @@
 #include <osgDB/ReadFile>
 #include <osgDB/WriteFile>
 
-#define DISABLE_OSGANIMATION 1
+#define DISABLE_OSGANIMATION 0
 #if !DISABLE_OSGANIMATION
 #include <osgAnimation/BasicAnimationManager>
 #include <osgAnimation/UpdateMatrixTransform>
