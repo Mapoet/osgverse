@@ -8,6 +8,15 @@
 #include <osgDB/ReadFile>
 #include <osgDB/WriteFile>
 
+#define DISABLE_OSGANIMATION 1
+#if !DISABLE_OSGANIMATION
+#include <osgAnimation/BasicAnimationManager>
+#include <osgAnimation/UpdateMatrixTransform>
+#include <osgAnimation/StackedTranslateElement>
+#include <osgAnimation/StackedScaleElement>
+#include <osgAnimation/StackedQuaternionElement>
+#endif
+
 #include "animation/BlendShapeAnimation.h"
 #include "pipeline/Utilities.h"
 #include "LoadTextureKTX.h"
@@ -313,6 +322,11 @@ namespace osgVerse
 #endif
         }
 
+#if !DISABLE_OSGANIMATION
+        osgAnimation::BasicAnimationManager* animng = nullptr;
+        int animatedCount = 0;
+#endif
+
         // Configure animations
         for (size_t i = 0; i < _modelDef.animations.size(); ++i)
         {
@@ -339,6 +353,9 @@ namespace osgVerse
                 }
             }
 
+#if !DISABLE_OSGANIMATION
+            osgAnimation::Animation* animation = nullptr;
+#endif
             std::map<osg::Transform*, PlayerAnimation::AnimationData> skeletonAnimMap;
             for (std::map<osg::Node*, std::vector<PathAndSampler>>::iterator
                  itr = samplers.begin(); itr != samplers.end(); ++itr)
@@ -360,9 +377,109 @@ namespace osgVerse
                     osg::Transform* t = g ? g->asTransform() : NULL;
                     if (t) skeletonAnimMap[t] = playerAnim;
                 }
-                else {}  // TODO: non-skeleton animations
+                else {  // non-skeleton animations
+
+#if !DISABLE_OSGANIMATION
+                    osg::Group* g = (itr->first) ? itr->first->asGroup() : NULL;
+                    osg::Transform* t = g ? g->asTransform() : NULL;
+                    if (!t) continue;
+
+                    if (!animation) { animation = new osgAnimation::Animation; animation->setPlayMode(osgAnimation::Animation::LOOP); }
+
+                    auto targetName = "AnimatedCallback" + std::to_string(animatedCount++);
+                    // Animation callback for Matrix transforms, name is targetName for Channels
+                    osgAnimation::UpdateMatrixTransform* updatecb = new osgAnimation::UpdateMatrixTransform(targetName);
+                    // connect the UpdateMatrixTransform callback to the MatrixTransform
+                    t->setUpdateCallback(updatecb);
+
+                    auto& interpolations = playerAnim._interpolations;
+                    // the order of the pathList is important! it defines the order of the channels in the animation and affect the animation result
+                    for (const auto& path : pathList)
+                    {
+                        auto name = path.first;
+                        auto interp = interpolations.find(name) == interpolations.end() ? "" : interpolations[name];
+                        if (name.compare("rotation") == 0) {
+                            //continue;
+                            if (interp == "LINEAR") {
+                                if (playerAnim._rotationFrames.size()) {
+                                    updatecb->getStackedTransforms().push_back(new osgAnimation::StackedQuaternionElement(name, osg::Quat()));
+
+                                    // define the channel for interpolation of a Quat value
+                                    osgAnimation::QuatSphericalLinearChannel* qsLinearChannel = new osgAnimation::QuatSphericalLinearChannel;
+                                    // name of the AnimationUpdateCallback
+                                    qsLinearChannel->setTargetName(targetName);
+                                    // name of the StackedQuaternionElement for rotation modification
+                                    qsLinearChannel->setName(name);
+                                    // Create keyframes for (in this case linear) interpolation of a osg::Quat
+                                    for (size_t j = 0; j < playerAnim._rotationFrames.size(); ++j) {
+                                        const auto& frame = playerAnim._rotationFrames[j];
+                                        qsLinearChannel->getOrCreateSampler()->getOrCreateKeyframeContainer()->push_back(osgAnimation::QuatKeyframe(frame.first, frame.second));
+                                    }
+                                    animation->addChannel(qsLinearChannel);
+                                }
+                            }
+                            else {} // TODO: other interp animations
+                        }
+                        else if (name.compare("translation") == 0) {
+                            //continue;
+                            if (interp == "LINEAR") {
+                                if (playerAnim._positionFrames.size()) {
+                                    updatecb->getStackedTransforms().push_back(new osgAnimation::StackedTranslateElement(name));
+
+                                    // define the channel for interpolation of a Vec3 value
+                                    osgAnimation::Vec3LinearChannel* v3LinearChannel = new osgAnimation::Vec3LinearChannel;
+                                    // name of the AnimationUpdateCallback
+                                    v3LinearChannel->setTargetName(targetName);
+                                    // name of the StackedTranslateElement for translation modification
+                                    v3LinearChannel->setName(name);
+                                    // Create keyframes for (in this case linear) interpolation of a osg::Vec3
+                                    for (size_t j = 0; j < playerAnim._positionFrames.size(); ++j) {
+                                        const auto& frame = playerAnim._positionFrames[j];
+                                        v3LinearChannel->getOrCreateSampler()->getOrCreateKeyframeContainer()->push_back(osgAnimation::Vec3Keyframe(frame.first, frame.second));
+                                    }
+                                    animation->addChannel(v3LinearChannel);
+                                }
+                            }
+                            else {} // TODO: other interp animations
+                        }
+                        else if (name.compare("scale") == 0) {
+                            //continue;
+                            if (interp == "LINEAR") {
+                                if (playerAnim._scaleFrames.size()) {
+                                    updatecb->getStackedTransforms().push_back(new osgAnimation::StackedScaleElement(name));
+
+                                    // define the channel for interpolation of a Vec3 value
+                                    osgAnimation::Vec3LinearChannel* v3LinearChannel = new osgAnimation::Vec3LinearChannel;
+                                    // name of the AnimationUpdateCallback
+                                    v3LinearChannel->setTargetName(targetName);
+                                    // name of the StackedScaleElement for scale modification
+                                    v3LinearChannel->setName(name);
+                                    // Create keyframes for (in this case linear) interpolation of a osg::Vec3
+                                    for (size_t j = 0; j < playerAnim._scaleFrames.size(); ++j) {
+                                        const auto& frame = playerAnim._scaleFrames[j];
+                                        v3LinearChannel->getOrCreateSampler()->getOrCreateKeyframeContainer()->push_back(osgAnimation::Vec3Keyframe(frame.first, frame.second));
+                                    }
+                                    animation->addChannel(v3LinearChannel);
+                                }
+                            }
+                            else {} // TODO: other interp animations
+                        }
+                        else {} // TODO: others case
+                    }
+#endif
+                }
             }
 
+#if !DISABLE_OSGANIMATION
+            if (animation)
+            {
+                if (!animng) animng = new osgAnimation::BasicAnimationManager();
+                // We register the animation inside the scheduler
+                animng->registerAnimation(animation);
+                // start the animation
+                animng->playAnimation(animation);
+            }
+#endif
             if (belongsToSkeleton >= 0 && !skeletonAnimMap.empty())
             {
                 std::vector<osg::Transform*>& boneList = boneListMap[belongsToSkeleton];
@@ -370,6 +487,14 @@ namespace osgVerse
                     animName, boneList, skeletonAnimMap);
             }
         }  // end of for (animations)
+
+#if !DISABLE_OSGANIMATION
+        if (animng)
+        {
+            // add the animation manager to the scene graph to get it called during update traversals
+            _root->setUpdateCallback(animng);
+        }
+#endif
     }
 
     osg::Node* LoaderGLTF::createNode(int id, tinygltf::Node& node)

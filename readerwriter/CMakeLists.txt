@@ -43,7 +43,7 @@ ENDIF(SDL2_FOUND)
 IF(NOT UNIX)
     TARGET_LINK_LIBRARIES(${LIB_NAME} osgVerseDependency osgVerseAnimation osgVerseModeling)
 ENDIF()
-LINK_OSG_LIBRARY(${LIB_NAME} OpenThreads osg osgDB osgUtil osgGA osgViewer)
+LINK_OSG_LIBRARY(${LIB_NAME} OpenThreads osg osgDB osgUtil osgGA osgViewer osgAnimation)
 
 INSTALL(TARGETS ${LIB_NAME} EXPORT ${LIB_NAME}
         RUNTIME DESTINATION ${INSTALL_BINDIR} COMPONENT libosgverse
