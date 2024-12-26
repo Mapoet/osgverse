@@ -812,7 +812,10 @@ namespace osgVerse
                 material.emissiveFactor[2], 1.0));
             if (tex2D) ss->setTextureAttributeAndModes(5, tex2D);
         }
-
+        if (material.doubleSided)
+            ss->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
+        else
+            ss->setMode(GL_CULL_FACE, osg::StateAttribute::ON);
         if (material.alphaMode.compare("BLEND") == 0)
             ss->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
         else
