@@ -628,7 +628,7 @@ GaussianCloud loadSplatFromPly(std::istream& in, const std::string& filename, co
 
   SpzLog("[SPZ] Loading %d points", numPoints);
   std::unordered_map<std::string, int> fields;  // name -> index
-  for (int32_t i = 0;; i++) {
+  for (int32_t i = 0;;) {
     std::getline(in, line);
     if (line == "end_header") break;
     if (line.find("comment") != std::string::npos) { i--; continue; }
@@ -640,6 +640,7 @@ GaussianCloud loadSplatFromPly(std::istream& in, const std::string& filename, co
     }
     std::string name = line.substr(std::strlen("property float "));
     fields[name] = i;
+    i++;
   }
 
   // Returns the index for a given field name, ensuring the name exists.
